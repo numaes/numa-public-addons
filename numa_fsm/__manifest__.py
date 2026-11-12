@@ -1,6 +1,6 @@
 {
     'name': 'Numa FSM',
-    'version': '18.0.1.1.0',
+    'version': '18.0.1.1.1',
     'summary': 'Finite State Machine engine for process automation.',
     'description': """
         Visual, graph-first FSM engine for Odoo. Design workflows with states, transitions, and outcomes;
@@ -23,8 +23,8 @@
         'security/ir.model.access.csv',
         'views/fsm_views.xml',
         'views/menu_views.xml',
+        'data/fsm_timer_cron.xml',
     ],
-    'post_init_hook': 'post_init_hook',
     'assets': {
         'web.assets_backend': [
             'numa_fsm/static/src/components/fsm_diagram/fsm_diagram.scss',

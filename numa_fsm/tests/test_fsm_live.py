@@ -178,6 +178,34 @@ class TestFsmLive(TransactionCase):
         self.assertEqual(timer.fsm_instance_model, 'fsm.instance')
         self.assertEqual(timer._target_instance(), inst)
 
+    def test_due_timers_fire_from_the_cron(self):
+        """Los timers vencidos los dispara el cron: mandan su evento (encolado sobre la instancia)
+        y se borran; los que no vencieron quedan. Antes el procesador se re-encolaba sobre un
+        recordset vacío, numa_asynch_exec lo descartaba y ningún timer se disparaba nunca."""
+        Job = self.env['numa.asynch.job']
+        self.env['fsm.timer'].search([]).unlink()  # la base puede traer timers vencidos propios
+        previos = Job.search([]).ids  # y jobs viejos (el loop que moría)
+        inst = self._new_instance()
+        inst.start()
+        inst.start_timer({'name': 'increment'}, delay=0)
+        inst.start_timer({'name': 'later'}, delay=3600)
+        vencido = self.env['fsm.timer'].search([
+            ('fsm_instance_res_id', '=', inst.id), ('name', '=', 'increment')])
+        vencido.trigger_at = '2020-01-01 00:00:00'
+
+        self.assertEqual(self.env['fsm.timer']._process_timers(), 1)
+        restantes = self.env['fsm.timer'].search([('fsm_instance_res_id', '=', inst.id)])
+        self.assertEqual(restantes.mapped('name'), ['later'])
+        nuevos = Job.search([('id', 'not in', previos)])
+        evento = nuevos.filtered(lambda j: j.model_name == 'fsm.instance'
+                                 and j.method_name == '_process_event_sync')
+        self.assertEqual(evento.res_ids, [inst.id])
+        self.assertFalse(nuevos.filtered(lambda j: j.model_name == 'fsm.timer'),
+                         'el procesador ya no se re-encola')
+        cron = self.env.ref('numa_fsm.ir_cron_fsm_process_timers')
+        self.assertTrue(cron.active)
+        self.assertEqual(cron.interval_type, 'minutes')
+
     def test_independent_instances(self):
         a, b = self._new_instance(), self._new_instance()
         a.start(); b.start()
