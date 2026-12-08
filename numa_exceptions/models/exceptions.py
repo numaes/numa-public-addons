@@ -42,6 +42,7 @@ from odoo.exceptions import RedirectWarning, UserError, ValidationError, AccessD
 from odoo.http import Response, ROUTING_KEYS, SessionExpiredException, Stream, request, HttpDispatcher, JsonRPCDispatcher, Dispatcher
 from odoo.loglevels import exception_to_unicode
 from odoo.osv import expression
+from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 _logger = logging.getLogger(__name__)
 
 DT_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -470,6 +471,13 @@ class IrHttp(models.AbstractModel):
     def _dispatch(cls, endpoint):
         try:
             return super(IrHttp, cls)._dispatch(endpoint)
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
+            # A serialization failure, deadlock or unavailable lock is retried by
+            # odoo.service.model.retrying, which wraps this call. Wrapping it into
+            # a UserError here defeated the retry and showed the user a popup for
+            # a conflict nobody needs to hear about. If every retry fails, the
+            # dispatcher's handle_error still records it.
+            raise
         except Exception as e:
             # Do not log or wrap flow-control exceptions (redirects, etc.)
             if isinstance(e, (
@@ -612,27 +620,29 @@ Dispatcher.handle_error = numa_dispatcher_handle_error
 
 class IrCron(models.Model):
     """
-    Extends Odoo's Cron manager to automatically log exceptions 
+    Extends Odoo's Cron manager to automatically log exceptions
     occurring during scheduled actions.
     """
     _inherit = 'ir.cron'
 
-    @api.model
-    def _handle_callback_exception(self, cron_name, server_action_id, job_id, job_exception):
-        model = 'CRON %s' % (cron_name or '<unknown>')
-        method = None
-        params = [server_action_id, job_id]
-        db = self.env.cr.dbname or getattr(threading.current_thread(), 'dbname', False)
-        uid = self.env.user.id
+    def _callback(self, cron_name, server_action_id):
+        """Record the failure of a scheduled action.
 
-        # Automatically log cron failures
-        register_exception(
-            model,
-            method,
-            params,
-            db,
-            uid,
-            job_exception)
-
-        return super()._handle_callback_exception(cron_name, server_action_id, job_id, job_exception)
-
+        Until 17.0 this hooked ``_handle_callback_exception``, which the 18.0
+        cron runner no longer calls, so cron failures had stopped being
+        recorded. A concurrency failure is not recorded: the job runs again at
+        its next call, and Odoo already logs it.
+        """
+        try:
+            return super()._callback(cron_name, server_action_id)
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
+            raise
+        except Exception as job_exception:
+            register_exception(
+                'CRON %s' % (cron_name or '<unknown>'),
+                None,
+                [server_action_id, self.id],
+                self.env.cr.dbname or getattr(threading.current_thread(), 'dbname', False),
+                self.env.uid,
+                job_exception)
+            raise
