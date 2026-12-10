@@ -20,5 +20,6 @@
 ##############################################################################
 
 from . import real_time_observability_mixin
+from . import real_time_auto_observability
 
 # vim:expandtab:smartindent:tabstop=4:softtabstop=4:shiftwidth=4:
