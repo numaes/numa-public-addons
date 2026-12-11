@@ -3,3 +3,4 @@
 
 from . import test_capture
 from . import test_exception_log
+from . import test_concurrency
