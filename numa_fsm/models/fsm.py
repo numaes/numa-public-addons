@@ -371,19 +371,18 @@ class FSMTimer(models.Model):
     @api.model
     def _process_timers(self):
         """
-        Process timers that have reached their trigger time.
-        
-        This method processes all timers that have reached their trigger time,
-        sends the associated events to the target FSM instances, and then
-        deletes the processed timers. After processing, it auto-schedules the
-        next execution in 1 second using numa_asynch_exec with retry_count = -1
-        (infinite retries for continuous execution).
-        
-        This method is designed to be called continuously via numa_asynch_exec
-        with retry_count = -1 and retry_delay = 1000 (1 second).
-        
-        Returns:
-            None
+        Process timers that have reached their trigger time: send their event to the target
+        FSM instance and delete them. Returns how many fired.
+
+        Run every minute by the cron "FSM: Process Timers". It used to re-enqueue itself every
+        second through numa_asynch_exec on an EMPTY recordset (``self.env['fsm.timer']``), and
+        numa_asynch_exec drops a job with no records ("no target records found"): the processor
+        died on its first round and no timer ever fired. Had it worked, it would have left one
+        numa.asynch.job row per second with no cleanup. A cron keeps no state that can die: if
+        a run fails, the next one picks up the same timers.
+
+        Events are still asynchronous (``send_event`` -> numa_asynch_exec on the instance), so
+        the cron does not wait for each machine's logic.
         """
         now = fields.Datetime.now()
         triggered_timers = self.search([('trigger_at', '<=', now)])
@@ -410,55 +409,19 @@ class FSMTimer(models.Model):
         # Delete processed timers
         if triggered_timers:
             triggered_timers.unlink()
-        
-        # Auto-schedule next execution in 1 second using infinite retries
-        # This ensures the timer processor runs continuously
-        # Use self.env to get the model recordset for asynch_exec
-        self.env['fsm.timer'].asynch_exec(retry=-1, retry_delay=1000)._process_timers()
+        return len(triggered_timers)
 
     @api.model
     def schedule_timers(self):
-        """
-        Legacy method kept for backward compatibility with cron.
-        
-        This method is deprecated in favor of _process_timers() which uses
-        numa_asynch_exec for continuous execution. This method now simply
-        calls _process_timers() for compatibility with existing cron jobs.
-        
-        Note: The cron should be disabled once _schedule_timer_task() is
-        initialized via post_init_hook.
-        
-        Returns:
-            None
-        """
+        """Legacy entry point of the old, inactive cron "FSM: Main timer survillance". Same as
+        ``_process_timers``, which the cron "FSM: Process Timers" runs every minute."""
         self._process_timers()
 
     @api.model
     def _schedule_timer_task(self):
-        """
-        Initialize the continuous timer processing task.
-        
-        This method should be called from post_init_hook to start the
-        timer processing task that runs continuously with retry_count = -1.
-        It checks if there's already a pending job running to avoid duplicates.
-        
-        Returns:
-            None
-        """
-        # Check if there's already a pending/running job for timer processing
-        existing_jobs = self.env['numa.asynch.job'].search([
-            ('model_name', '=', 'fsm.timer'),
-            ('method_name', '=', '_process_timers'),
-            ('state', 'in', ['pending', 'running']),
-        ])
-        
-        if not existing_jobs:
-            # Start the continuous timer processing task
-            _logger.info("Initializing FSM timer processing task with infinite retries")
-            self.asynch_exec(retry=-1, retry_delay=1000)._process_timers()
-        else:
-            _logger.debug("FSM timer processing task already running (found %d existing jobs)", 
-                         len(existing_jobs))
+        """Kept for compatibility. Timers are no longer a numa_asynch_exec loop but the cron
+        "FSM: Process Timers" (every minute), so there is nothing to start."""
+        return None
 
 
 class FSMInstance(models.Model):

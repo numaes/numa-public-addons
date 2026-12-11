@@ -180,6 +180,34 @@ class TestFsmLive(TransactionCase):
         self.assertEqual(timer.fsm_instance_model, 'fsm.instance')
         self.assertEqual(timer._target_instance(), inst)
 
+    def test_due_timers_fire_from_the_cron(self):
+        """Due timers are fired by the cron: they send their event (queued on the instance) and
+        are deleted; timers not yet due stay. The processor used to re-enqueue itself on an
+        empty recordset, numa_asynch_exec dropped the job, and no timer ever fired."""
+        Job = self.env['numa.asynch.job']
+        self.env['fsm.timer'].search([]).unlink()  # the database may hold due timers of its own
+        previous = Job.search([]).ids  # and old jobs (the loop that died)
+        inst = self._new_instance()
+        inst.start()
+        inst.start_timer({'name': 'increment'}, delay=0)
+        inst.start_timer({'name': 'later'}, delay=3600)
+        due = self.env['fsm.timer'].search([
+            ('fsm_instance_res_id', '=', inst.id), ('name', '=', 'increment')])
+        due.trigger_at = '2020-01-01 00:00:00'
+
+        self.assertEqual(self.env['fsm.timer']._process_timers(), 1)
+        remaining = self.env['fsm.timer'].search([('fsm_instance_res_id', '=', inst.id)])
+        self.assertEqual(remaining.mapped('name'), ['later'])
+        new_jobs = Job.search([('id', 'not in', previous)])
+        event_job = new_jobs.filtered(lambda j: j.model_name == 'fsm.instance'
+                                      and j.method_name == '_process_event_sync')
+        self.assertEqual(event_job.res_ids, [inst.id])
+        self.assertFalse(new_jobs.filtered(lambda j: j.model_name == 'fsm.timer'),
+                         'the processor no longer re-enqueues itself')
+        cron = self.env.ref('numa_fsm.ir_cron_fsm_process_timers')
+        self.assertTrue(cron.active)
+        self.assertEqual(cron.interval_type, 'minutes')
+
     def test_independent_instances(self):
         a, b = self._new_instance(), self._new_instance()
         a.start(); b.start()
