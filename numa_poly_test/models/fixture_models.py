@@ -8,7 +8,7 @@ tarde y NO quedan registrados -> test_advanced_api / test_orm_behavior fallaban 
 registren con el modulo.
 """
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.addons.numa_poly.models.poly import PolyModel
 
 
@@ -97,3 +97,23 @@ class TestPlainDelegateChild(models.Model):
 
     parent_id = fields.Many2one('test.plain.delegate.parent', required=True, ondelete='cascade')
     code = fields.Char(string='Code')
+
+
+class ResCountryPolyInit(models.Model):
+    """Two stored fields this module adds to a table that already has rows.
+
+    Odoo fills a NEW column on the existing rows (the default, or the compute), and it
+    knows the column is new only because it is absent when `_auto_init` runs. numa_poly
+    used to create such columns itself just before, with a raw ALTER TABLE, and every
+    existing row stayed NULL. res.country is chosen because base loads its rows long
+    before this module is installed.
+    """
+    _inherit = 'res.country'
+
+    poly_test_defaulted = fields.Char(default='initialized')
+    poly_test_computed = fields.Char(compute='_compute_poly_test_computed', store=True)
+
+    @api.depends('code')
+    def _compute_poly_test_computed(self):
+        for country in self:
+            country.poly_test_computed = 'computed-%s' % (country.code or '')

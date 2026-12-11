@@ -1,6 +1,6 @@
 {
     'name': 'Numa Poly',
-    'version': '18.0.1.1.0',
+    'version': '18.0.1.2.0',
     'summary': 'Polymorphic model inheritance for Odoo 18.0 (patches ORM internals — '
                'version-specific; see doc/UPGRADE.md).',
     'author': 'NUMA Extreme Systems',

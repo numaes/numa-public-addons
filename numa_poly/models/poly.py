@@ -7343,39 +7343,17 @@ def _poly_registry_init_models(self, cr, model_names, context, install=True):
 
                 _logger.debug("[poly] _poly_registry_init_models: model_names FINAL: %s", model_names)
                 
-                # [poly] CRITICAL: Ensure base tables have their columns updated BEFORE views are initialized.
-                # Odoo's init_models iterates and calls model._auto_init() and model.init().
-                # For tables, _auto_init() creates columns. For views, init() creates the view.
-                # If we have both in the same batch, the sorted order ensures tables go first.
-                # BUT, if a model was already partially processed by Odoo or if there's any
-                # inconsistency, we MUST ensure the SQL columns exist for stored fields.
-                # Odoo's _auto_init is sometimes too smart or too late; we manually ensure
-                # columns for the current module's stored fields.
-                def table_exists(cr, table):
-                    cr.execute("SELECT 1 FROM pg_catalog.pg_class WHERE relname = %s AND relkind = 'r'", (table,))
-                    return bool(cr.fetchone())
-
-                for mname in model_names:
-                    mclass = self.get(mname)
-                    if mclass and getattr(mclass, '_auto', True) and mname != 'base':
-                        _table = getattr(mclass, '_table', None)
-                        if _table and table_exists(cr, _table):
-                             mclass = self[mname]
-                             for _fname, _fobj in mclass._fields.items():
-                                 if getattr(_fobj, 'store', False) and getattr(_fobj, 'column_type', None):
-                                     _fmodule = getattr(_fobj, '_module', None)
-                                     _fmodules = getattr(_fobj, '_modules', None)
-                                     _is_extended = _fmodule == current_module or (_fmodules and current_module in _fmodules)
-                                     # [poly] Professional Fix: Odoo 18 Registry initialization batching can lead to views being initialized
-                                     # before the extended columns are in SQL, because _auto_init() might skip them if they are not in the current load context.
-                                     # If the field is stored and has a column type, it MUST be in the database before views are created.
-                                     if _is_extended:
-                                         cr.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s AND column_name = %s", (_table, _fname))
-                                         if not cr.fetchone():
-                                             _col_type = _fobj.column_type[1]
-                                             _logger.debug("[poly] GENERIC (INIT): Missing SQL column %s on %s, creating manually: %s", _fname, _table, _col_type)
-                                             cr.execute(f'ALTER TABLE "{_table}" ADD COLUMN IF NOT EXISTS "{_fname}" {_col_type}')
-                                             _fobj.column = True
+                # No column is created here. This used to add the missing columns of the
+                # module's stored fields with a raw ALTER TABLE before Odoo's own
+                # `_auto_init` ran, so that a view could never be built ahead of a column
+                # it reads. The ordering above already guarantees that, and every model
+                # with such a field is in `model_names`, so `_auto_init` creates the
+                # column itself. Creating it first was not harmless: `Field.update_db`
+                # initializes a NEW column on the existing rows (default or compute,
+                # `_init_column`), and it only knows a column is new because it is
+                # absent. Pre-created, every stored field a module added to an existing
+                # table stayed NULL on the rows already there. The databases that went
+                # through that are repaired by `column_init_repair.py`.
                 
         finally:
             cr._poly_in_init_models = False
