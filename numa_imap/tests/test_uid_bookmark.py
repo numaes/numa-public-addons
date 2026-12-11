@@ -87,3 +87,12 @@ class TestUidBookmark(TransactionCase):
             default_fetchmail_server_id=self.server.id).create({
                 'body': '<p>hola</p>', 'message_type': 'email'})
         self.assertEqual(mensaje.fetchmail_server_id, self.server)
+
+    def test_10_a_duplicated_server_does_not_inherit_the_bookmark(self):
+        """Duplicating a server is the ordinary way to set up a second mailbox. The
+        bookmark belongs to the original mailbox: carried across, the copy would skip
+        every message below a UID that means nothing on its own folder."""
+        self.server.write({'last_uid': 40, 'last_uid_validity': 12345})
+        duplicate = self.server.copy()
+        self.assertEqual((duplicate.last_uid, duplicate.last_uid_validity), (0, 0))
+        self.assertEqual(duplicate._numa_first_uid(12345), 1)

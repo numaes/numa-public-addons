@@ -208,6 +208,31 @@ class TestFsmLive(TransactionCase):
         self.assertTrue(cron.active)
         self.assertEqual(cron.interval_type, 'minutes')
 
+    def test_simulations_are_cleaned_up_by_a_cron(self):
+        """Simulation instances (the replay clones of the execution log) are removed after a
+        day by the cron "FSM: Cleanup Simulations". `data/ir_cron.xml` declared it but was not
+        listed in the manifest, so the cron never existed and simulations piled up forever."""
+        cron = self.env.ref('numa_fsm.ir_cron_cleanup_simulations', raise_if_not_found=False)
+        self.assertTrue(cron, "the cleanup cron must be created on install")
+        self.assertTrue(cron.active)
+        self.assertEqual((cron.interval_number, cron.interval_type), (1, 'days'))
+
+        old_sim, new_sim, real = (self._new_instance() for _ in range(3))
+        (old_sim | new_sim).write({'is_simulation': True})
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE fsm_instance SET create_date = now() - interval '2 days' WHERE id IN %s",
+            [(old_sim.id, real.id)])
+        self.env.invalidate_all()
+
+        # The cron's own code, run in this transaction (`method_direct_trigger` opens a cursor
+        # of its own, which cannot see the rows this test has not committed).
+        cron.ir_actions_server_id.run()
+
+        self.assertFalse(old_sim.exists(), "a simulation older than a day is removed")
+        self.assertTrue(new_sim.exists(), "a recent simulation is kept")
+        self.assertTrue(real.exists(), "a real instance is never touched")
+
     def test_independent_instances(self):
         a, b = self._new_instance(), self._new_instance()
         a.start(); b.start()

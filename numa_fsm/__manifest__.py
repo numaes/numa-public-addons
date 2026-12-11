@@ -23,6 +23,7 @@
         'views/fsm_views.xml',
         'views/menu_views.xml',
         'data/fsm_timer_cron.xml',
+        'data/ir_cron.xml',
     ],
     'assets': {
         'web.assets_backend': [
