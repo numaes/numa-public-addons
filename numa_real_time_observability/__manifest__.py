@@ -2,7 +2,7 @@
 # Part of NUMA Extreme Systems. See LICENSE file for full copyright and licensing details.
 {
     'name': 'NUMA Real-Time Observability',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Extra Tools',
     'summary': 'Real-time observability mixin for Odoo models via bus notifications',
     'description': """
