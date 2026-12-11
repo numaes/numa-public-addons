@@ -8,7 +8,7 @@ and are NOT registered -> test_advanced_api / test_orm_behavior failed with
 they get registered with the module.
 """
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.addons.numa_poly.models.poly import PolyModel
 
 
@@ -59,6 +59,27 @@ class TestPolyBase(PolyModel):
     # incremental loader had injected as stored on the concrete model, so reading
     # it looked for a table that does not exist.
     base_partner_ids = fields.Many2many('res.partner', string='Base Partners')
+    # The same, with the relation table and its columns named explicitly, as most real
+    # bases do (numa.planning.node.pln_required_resource_ids). Odoo merges the
+    # attributes of same-named fields along the MRO, so the related version on the
+    # concrete models inherits these three names, and that is what made a write of
+    # the field after create disappear on 20.0. The implicit field above inherits
+    # nothing and never showed the defect.
+    base_tag_ids = fields.Many2many(
+        'res.partner', 'test_poly_base_tag_rel', 'base_id', 'partner_id',
+        string='Base Tags')
+    # A one2many on the base, written through the concrete models with every command.
+    base_line_ids = fields.One2many('test.poly.base.line', 'base_id', string='Base Lines')
+
+
+class TestPolyBaseLine(models.Model):
+    """Plain line model of the one2many declared on TestPolyBase."""
+    _name = 'test.poly.base.line'
+    _description = 'Test Poly Base Line'
+
+    name = fields.Char(string='Name')
+    # 'set null', so that (3, id) detaches the line instead of deleting it.
+    base_id = fields.Many2one('test.poly.base', string='Base', ondelete='set null')
 
 
 class TestPolyChildA(PolyModel):
@@ -155,3 +176,23 @@ class TestPolyMixedChild(PolyModel):
     }
 
     dato_del_concreto = fields.Char(string='Concrete Data')
+
+
+class ResCountryPolyInit(models.Model):
+    """Two stored fields this module adds to a table that already has rows.
+
+    Odoo fills a NEW column on the existing rows (the default, or the compute), and it
+    knows the column is new only because it is absent when `_auto_init` runs. numa_poly
+    used to create such columns itself just before, with a raw ALTER TABLE, and every
+    existing row stayed NULL. res.country is chosen because base loads its rows long
+    before this module is installed.
+    """
+    _inherit = 'res.country'
+
+    poly_test_defaulted = fields.Char(default='initialized')
+    poly_test_computed = fields.Char(compute='_compute_poly_test_computed', store=True)
+
+    @api.depends('code')
+    def _compute_poly_test_computed(self):
+        for country in self:
+            country.poly_test_computed = 'computed-%s' % (country.code or '')

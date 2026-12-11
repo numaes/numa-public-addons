@@ -15,3 +15,4 @@ access_test_plain_delegate_child,access_test_plain_delegate_child,test.plain.del
 access_test_poly_mixed_base,access_test_poly_mixed_base,test.poly.mixed.base,base.group_user,crud,
 access_test_poly_mixed_child,access_test_poly_mixed_child,test.poly.mixed.child,base.group_user,crud,
 access_test_poly_site,access_test_poly_site,test.poly.site,base.group_user,crud,
+access_test_poly_base_line,access_test_poly_base_line,test.poly.base.line,base.group_user,crud,

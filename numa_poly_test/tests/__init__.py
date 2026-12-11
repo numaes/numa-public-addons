@@ -12,3 +12,5 @@ from . import test_translated_fields
 from . import test_unknown_field_not_dropped
 from . import test_poly_ui
 from . import test_poly_defaults_and_native
+from . import test_poly_x2many_write
+from . import test_new_column_initialized

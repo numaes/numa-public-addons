@@ -3601,16 +3601,22 @@ class PolyBase(_original_BaseModel):
         for _fname, _fobj in self._fields.items():
             if _fobj.type == 'many2many':
                 _changed = False
-                if not getattr(_fobj, 'relation', None):
+                # Only a stored many2many has a table to create. A non-stored one --
+                # the related fields numa_poly declares on concrete models among them --
+                # must keep relation/column1/column2 empty, as Odoo leaves them: with a
+                # relation set, `Many2many.write_batch` looks for siblings on it, and
+                # this method runs on -i/-u only, so the field would behave differently
+                # after an upgrade than after a plain restart.
+                if _fobj.store and not getattr(_fobj, 'relation', None):
                     if _fobj.comodel_name:
                         _fobj.relation = f"{self._name.replace('.', '_')}_{_fname}_rel"
                         _changed = True
-                
-                if not getattr(_fobj, 'column1', None):
+
+                if _fobj.store and not getattr(_fobj, 'column1', None):
                     _fobj.column1 = 'id1' # Default column name if missing
                     _changed = True
-                
-                if not getattr(_fobj, 'column2', None):
+
+                if _fobj.store and not getattr(_fobj, 'column2', None):
                     _fobj.column2 = 'id2' # Default column name if missing
                     _changed = True
                 
@@ -7273,12 +7279,25 @@ def _poly_contribute_definitions(registry, model_names, declared_inherits=None,
                 # flipped it to 'outbound'. Every inbound message was stored as an
                 # outgoing one. The default still applies where the value lives.
                 args_base = getattr(campo_base, '_args__', None) or {}
+                extra = {}
+                if campo_base.type == 'many2many':
+                    # Same merge, same remedy: a base that names its relation table
+                    # explicitly would hand `relation`/`column1`/`column2` to this
+                    # related field. Odoo 20's `Many2many.write_batch` treats every field
+                    # registered on that relation as a sibling and calls `modified` on
+                    # it -- here, the base field itself, which invalidates this field's
+                    # freshly written value before `_inverse_related` reads it. The
+                    # inverse then wrote the base's OLD value back: a write after create
+                    # returned True and stored nothing. The relation belongs to the
+                    # field that stores it, exactly as for Odoo's own related fields.
+                    extra = {'relation': None, 'column1': None, 'column2': None}
                 atributos[fname] = type(campo_base)(
                     related='%s.%s' % (link_name, fname),
                     readonly=False,
                     copy=args_base.get('copy', True),
                     default=None,
                     _shareable=False,
+                    **extra,
                 )
 
         definition = odoo.models.MetaModel(
@@ -7679,40 +7698,20 @@ def _poly_registry_init_models(self, cr, model_names, context, install=True):
 
                 _logger.debug("[poly] _poly_registry_init_models: model_names FINAL: %s", model_names)
                 
-                # [poly] CRITICAL: Ensure base tables have their columns updated BEFORE views are initialized.
-                # Odoo's init_models iterates and calls model._auto_init() and model.init().
-                # For tables, _auto_init() creates columns. For views, init() creates the view.
-                # If we have both in the same batch, the sorted order ensures tables go first.
-                # BUT, if a model was already partially processed by Odoo or if there's any
-                # inconsistency, we MUST ensure the SQL columns exist for stored fields.
-                # Odoo's _auto_init is sometimes too smart or too late; we manually ensure
-                # columns for the current module's stored fields.
-                def table_exists(cr, table):
-                    cr.execute("SELECT 1 FROM pg_catalog.pg_class WHERE relname = %s AND relkind = 'r'", (table,))
-                    return bool(cr.fetchone())
+                # No column is created here. This used to add the missing columns of the
+                # module's stored fields with a raw ALTER TABLE before Odoo's own
+                # `_auto_init` ran, so that a view could never be built ahead of a column
+                # it reads. The ordering above already guarantees that, and every model
+                # with such a field is in `model_names`, so `_auto_init` creates the
+                # column itself. Creating it first was not harmless: `Field.update_db`
+                # initializes a NEW column on the existing rows (default or compute,
+                # `_init_column_data`), and it only knows a column is new because it is
+                # absent. Pre-created, every stored field a module added to an existing
+                # table stayed NULL on the rows already there: `res.company.tz` (added by
+                # `resource`, computed to 'UTC' by default) was empty on every fresh
+                # database with numa_poly, and mrp's `_calculate_date_finished` died on
+                # `ZoneInfo(False)` when planning a work order.
 
-                for mname in model_names:
-                    mclass = self.get(mname)
-                    if mclass and getattr(mclass, '_auto', True) and mname != 'base':
-                        _table = getattr(mclass, '_table', None)
-                        if _table and table_exists(cr, _table):
-                             mclass = self[mname]
-                             for _fname, _fobj in mclass._fields.items():
-                                 if getattr(_fobj, 'store', False) and getattr(_fobj, 'column_type', None):
-                                     _fmodule = getattr(_fobj, '_module', None)
-                                     _fmodules = getattr(_fobj, '_modules', None)
-                                     _is_extended = _fmodule == current_module or (_fmodules and current_module in _fmodules)
-                                     # [poly] Professional Fix: Odoo 18 Registry initialization batching can lead to views being initialized
-                                     # before the extended columns are in SQL, because _auto_init() might skip them if they are not in the current load context.
-                                     # If the field is stored and has a column type, it MUST be in the database before views are created.
-                                     if _is_extended:
-                                         cr.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s AND column_name = %s", (_table, _fname))
-                                         if not cr.fetchone():
-                                             _col_type = _fobj.column_type[1]
-                                             _logger.debug("[poly] GENERIC (INIT): Missing SQL column %s on %s, creating manually: %s", _fname, _table, _col_type)
-                                             cr.execute(f'ALTER TABLE "{_table}" ADD COLUMN IF NOT EXISTS "{_fname}" {_col_type}')
-                                             _fobj.column = True
-                
         finally:
             cr._poly_in_init_models = False
 
