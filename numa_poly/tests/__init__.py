@@ -16,3 +16,4 @@ from . import test_poly_registry_stabilization
 from . import test_poly_create_db_errors
 from . import test_poly_selection_not_silent
 from . import test_web_client
+from . import test_poly_model_xmlids

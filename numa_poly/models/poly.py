@@ -3192,12 +3192,16 @@ class PolyBase(_original_BaseModel):
                     names.add(model_name)
             except Exception:  # noqa: BLE001 — an unbuilt class must not break a scan
                 continue
-        IrModel = self.env['ir.model'].sudo()
-        model_ids = []
-        for name in sorted(names):
-            if name in self.env:
-                model_ids.append(IrModel._get_id(name))
-        _POLY_ACCEPTABLE_OWNERS[key] = model_ids
+        # Read ir_model directly, not through ir.model._get_id: this runs from init(),
+        # before the models being installed are reflected, and _get_id would remember their
+        # absence in the 'stable' ormcache for the rest of the load.
+        wanted = sorted(name for name in names if name in self.env)
+        self.env.cr.execute("SELECT model, id FROM ir_model WHERE model = ANY(%s)", [wanted])
+        found = dict(self.env.cr.fetchall())
+        model_ids = [found[name] for name in wanted if name in found]
+        # A model not reflected yet will be later on: do not remember the partial answer.
+        if len(model_ids) == len(wanted):
+            _POLY_ACCEPTABLE_OWNERS[key] = model_ids
         return model_ids
 
     @api.model
@@ -5870,6 +5874,10 @@ class IrModel(models.Model):
         
         # Call super to do the actual reflection and XML ID generation
         res = super()._reflect_models(all_model_names)
+        # The models' own init() runs before their reflection and may already have asked
+        # _get_id for them; the 'stable' ormcache would then answer None below, and the
+        # external id of the model would never be written.
+        self.env.transaction.invalidate_ormcache('stable')
 
         # FORCED FIX for XML IDs: After poly Phase 1 MRO injection, a model's _module
         # attribute may resolve to the dependency's module (e.g. fsm.definition's module)
